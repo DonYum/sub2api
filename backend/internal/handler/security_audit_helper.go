@@ -75,6 +75,18 @@ func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securitya
 			return nil
 		}
 	}
+	var apiKeyID int64
+	if apiKey != nil {
+		apiKeyID = apiKey.ID
+	}
+	service.CaptureAndEnqueueUsageUserInputFromContext(
+		c.Request.Context(),
+		apiKeyID,
+		subject.UserID,
+		protocol,
+		clientRequestedModel(c, model),
+		body,
+	)
 	legacyInput := buildContentModerationInput(c, apiKey, subject, protocol, model, body)
 	if strings.TrimSpace(stage) == "subsequent_turn" {
 		legacyInput.AccountID = boundAccountIDFromGinContext(c)
