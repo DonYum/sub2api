@@ -810,7 +810,6 @@ func UsageLogFromServiceAdmin(l *service.UsageLog) *AdminUsageLog {
 		AccountRateMultiplier:   l.AccountRateMultiplier,
 		AccountStatsCost:        l.AccountStatsCost,
 		IPAddress:               l.IPAddress,
-		UserInput:               l.UserInput,
 		Account:                 AccountSummaryFromService(l.Account),
 	}
 }
