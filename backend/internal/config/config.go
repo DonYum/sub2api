@@ -1910,13 +1910,13 @@ type DashboardAggregationRetentionConfig struct {
 	DailyDays             int `mapstructure:"daily_days"`
 }
 
-// UsageCleanupConfig 使用记录清理任务配置
 // UsageUserInputConfig 用户输入记录的落盘位置。
 type UsageUserInputConfig struct {
 	// Dir 非空时按天写 JSONL 文件到该目录，替代数据库表 usage_user_inputs。
 	Dir string `mapstructure:"dir"`
 }
 
+// UsageCleanupConfig 使用记录清理任务配置
 type UsageCleanupConfig struct {
 	// Enabled: 是否启用清理任务执行器
 	Enabled bool `mapstructure:"enabled"`
@@ -2558,6 +2558,9 @@ func setDefaults() {
 	viper.SetDefault("usage_cleanup.batch_size", 5000)
 	viper.SetDefault("usage_cleanup.worker_interval_seconds", 10)
 	viper.SetDefault("usage_cleanup.task_timeout_seconds", 1800)
+
+	// Usage user input storage (empty = database table)
+	viper.SetDefault("usage_user_input.dir", "")
 
 	// Idempotency
 	viper.SetDefault("idempotency.observe_only", true)
