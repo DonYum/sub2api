@@ -448,7 +448,88 @@ func extractCleanUserInputTextAndRaftMessages(protocol string, body []byte) (str
 		return "", nil
 	}
 
+	// 第四步：过滤公司内部平台（和鸣平台与 Raft）的业务流量。
+	// 和鸣标记（MULTICA-RUNTIME、local coding agent for a Multica workspace）：检查 system/instructions 及首条 user/developer 消息。
+	// Raft 标记（an AI agent in Raft）：仅在根级 system/instructions 及首条 system 消息中检查。
+	if isInternalPlatformTraffic(body) {
+		return "", nil
+	}
+
 	return strings.Join(cleanedParts, "\n"), dedupeExtractedRaftMessagesInSlice(raftMsgs)
+}
+
+// isInternalPlatformTraffic 判断请求是否属于和鸣平台（Multica）或 Raft 内部流量。
+// 规则：
+// 1. Raft 标记（"an ai agent in raft"）：仅检查 system/instructions 或 messages/input 中的 system 块。
+// 2. 和鸣标记（"begin multica-runtime"、"local coding agent for a multica workspace"）：检查 system/instructions，
+//    以及会携带 CLAUDE.md/AGENTS.md 或任务提示词的首条 user/developer 消息。第二轮及以后的消息不扫，避免员工讨论引用时误杀。
+func isInternalPlatformTraffic(body []byte) bool {
+	sysText := collectSystemAndInstructionText(body)
+	if sysText != "" {
+		lowerSys := strings.ToLower(sysText)
+		if strings.Contains(lowerSys, "an ai agent in raft") {
+			return true
+		}
+		if strings.Contains(lowerSys, "begin multica-runtime") || strings.Contains(lowerSys, "local coding agent for a multica workspace") {
+			return true
+		}
+	}
+
+	firstMsgText := collectFirstTurnUserOrDeveloperText(body)
+	if firstMsgText != "" {
+		lowerFirst := strings.ToLower(firstMsgText)
+		if strings.Contains(lowerFirst, "begin multica-runtime") || strings.Contains(lowerFirst, "local coding agent for a multica workspace") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// collectFirstTurnUserOrDeveloperText 获取首轮对话中可能包含项目初始化说明（CLAUDE.md/AGENTS.md）或初始任务提示词的首条 user 或 developer 文本。
+func collectFirstTurnUserOrDeveloperText(body []byte) string {
+	var parts []string
+
+	// Anthropic / OpenAI Chat: messages 数组中的第一个 user 或 developer 元素
+	if msgs := gjson.GetBytes(body, "messages"); msgs.IsArray() {
+		for _, m := range msgs.Array() {
+			role := strings.ToLower(strings.TrimSpace(m.Get("role").String()))
+			if role == "system" {
+				continue
+			}
+			if role == "user" || role == "developer" {
+				collectPlainTexts(m.Get("content"), &parts)
+			}
+			break
+		}
+	}
+
+	// OpenAI Responses: input 数组中的第一个 user 或 developer 元素
+	if inp := gjson.GetBytes(body, "input"); inp.IsArray() {
+		for _, item := range inp.Array() {
+			role := strings.ToLower(strings.TrimSpace(item.Get("role").String()))
+			if role == "system" {
+				continue
+			}
+			if role == "user" || role == "developer" {
+				collectPlainTexts(item.Get("content"), &parts)
+			}
+			break
+		}
+	}
+
+	// Gemini: contents 数组中的第一个 user 元素
+	if contents := gjson.GetBytes(body, "contents"); contents.IsArray() {
+		for _, c := range contents.Array() {
+			role := strings.ToLower(strings.TrimSpace(c.Get("role").String()))
+			if role == "user" {
+				collectPlainTexts(c.Get("parts"), &parts)
+			}
+			break
+		}
+	}
+
+	return strings.Join(parts, "\n")
 }
 
 // isAgentBackgroundHelperRequest 识别 Coding Agent 自动发起的后台伴生请求（非人类直接输入）。

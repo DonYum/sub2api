@@ -478,6 +478,61 @@ func TestExtractSanitizedUserInput_ComprehensiveCases(t *testing.T) {
 			}`,
 			want: "",
 		},
+		// --- 3. 公司内部平台流量过滤用例（和鸣平台与 Raft） ---
+		{
+			name:     "InternalPlatform_Skip_RaftSystemPrompt",
+			protocol: ContentModerationProtocolAnthropicMessages,
+			body: `{
+				"system":[{"type":"text","text":"You are gemini, an AI agent in Raft.\nWork with the user to solve their coding task."}],
+				"messages":[
+					{"role":"user","content":"帮我看一下集群状态"}
+				]
+			}`,
+			want: "",
+		},
+		{
+			name:     "InternalPlatform_Skip_ConcertoClaudeFirstUserSystemReminderMulticaRuntime",
+			protocol: ContentModerationProtocolAnthropicMessages,
+			body: `{
+				"messages":[
+					{"role":"user","content":"<system-reminder>\n<!-- BEGIN MULTICA-RUNTIME (auto-managed; do not edit) -->\nworkspace config\n<!-- END MULTICA-RUNTIME -->\n</system-reminder>\n看下主要是针对渗透测试报告的漏洞的修复，看下迁移一下修改到智能体分支"}
+				]
+			}`,
+			want: "",
+		},
+		{
+			name:     "InternalPlatform_Skip_ConcertoClaudeFirstUserTaskPrompt",
+			protocol: ContentModerationProtocolAnthropicMessages,
+			body: `{
+				"messages":[
+					{"role":"user","content":"You are a local coding agent for a Multica workspace.\nYour task is to fix issue #123."}
+				]
+			}`,
+			want: "",
+		},
+		{
+			name:     "InternalPlatform_Skip_ConcertoCodexFirstDeveloperAgentsMdMulticaRuntime",
+			protocol: ContentModerationProtocolOpenAIResponses,
+			body: `{
+				"input":[
+					{"type":"message","role":"developer","content":[{"type":"input_text","text":"# AGENTS.md\n<!-- BEGIN MULTICA-RUNTIME (auto-managed; do not edit) -->\nmultica settings\n<!-- END MULTICA-RUNTIME -->"}]},
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"你可以帮我比对一下submodules的配置"}]}
+				]
+			}`,
+			want: "",
+		},
+		{
+			name:     "InternalPlatform_Keep_StaffQuotesMarkersInSubsequentTurn",
+			protocol: ContentModerationProtocolAnthropicMessages,
+			body: `{
+				"messages":[
+					{"role":"user","content":"项目初始化完成"},
+					{"role":"assistant","content":"收到，接下来做什么？"},
+					{"role":"user","content":"我们在写多 agent 框架，如果提示词里写 an AI agent in Raft 或者加了 <!-- BEGIN MULTICA-RUNTIME --> 会不会产生兼容性冲突？"}
+				]
+			}`,
+			want: "我们在写多 agent 框架，如果提示词里写 an AI agent in Raft 或者加了 <!-- BEGIN MULTICA-RUNTIME --> 会不会产生兼容性冲突？",
+		},
 	}
 
 	for _, tc := range cases {
