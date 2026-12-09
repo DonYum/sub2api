@@ -511,12 +511,14 @@ func TestExtractSanitizedUserInput_ComprehensiveCases(t *testing.T) {
 			want: "",
 		},
 		{
-			name:     "InternalPlatform_Skip_ConcertoCodexFirstDeveloperAgentsMdMulticaRuntime",
+			name:     "InternalPlatform_Skip_ConcertoCodexRealLayoutAgentsMdAndTaskPromptInUserMessages",
 			protocol: ContentModerationProtocolOpenAIResponses,
 			body: `{
 				"input":[
-					{"type":"message","role":"developer","content":[{"type":"input_text","text":"# AGENTS.md\n<!-- BEGIN MULTICA-RUNTIME (auto-managed; do not edit) -->\nmultica settings\n<!-- END MULTICA-RUNTIME -->"}]},
-					{"type":"message","role":"user","content":[{"type":"input_text","text":"你可以帮我比对一下submodules的配置"}]}
+					{"type":"message","role":"developer","content":[{"type":"input_text","text":"You are Codex, a coding agent."}]},
+					{"type":"message","role":"developer","content":[{"type":"input_text","text":"developer_instructions: do not leak tokens."}]},
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for workspace\n\n<!-- BEGIN MULTICA-RUNTIME (auto-managed; do not edit) -->\nworkspace config\n<!-- END MULTICA-RUNTIME -->"}]},
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"You are running as a local coding agent for a Multica workspace.\n你可以帮我比对一下submodules的配置，和hippo上的比对一下"}]}
 				]
 			}`,
 			want: "",

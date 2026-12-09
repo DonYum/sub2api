@@ -475,7 +475,7 @@ func isInternalPlatformTraffic(body []byte) bool {
 		}
 	}
 
-	firstMsgText := collectFirstTurnUserOrDeveloperText(body)
+	firstMsgText := collectInitialTurnUserTexts(body)
 	if firstMsgText != "" {
 		lowerFirst := strings.ToLower(firstMsgText)
 		if strings.Contains(lowerFirst, "begin multica-runtime") || strings.Contains(lowerFirst, "local coding agent for a multica workspace") {
@@ -486,45 +486,61 @@ func isInternalPlatformTraffic(body []byte) bool {
 	return false
 }
 
-// collectFirstTurnUserOrDeveloperText 获取首轮对话中可能包含项目初始化说明（CLAUDE.md/AGENTS.md）或初始任务提示词的首条 user 或 developer 文本。
-func collectFirstTurnUserOrDeveloperText(body []byte) string {
+// collectInitialTurnUserTexts 收集首轮对话中在第一条模型输出（assistant / model / function_call 等）之前的全部 user 消息文本。
+// 用于检测项目初始化说明（如 CLAUDE.md / AGENTS.md）或初始任务提示词中的平台固有标记。
+// 遇到第一条 assistant、model、function_call 或非 user/system/developer 消息即停止扫描，确保不扫后续轮次。
+func collectInitialTurnUserTexts(body []byte) string {
 	var parts []string
 
-	// Anthropic / OpenAI Chat: messages 数组中的第一个 user 或 developer 元素
+	// Anthropic / OpenAI Chat: messages 数组
 	if msgs := gjson.GetBytes(body, "messages"); msgs.IsArray() {
 		for _, m := range msgs.Array() {
 			role := strings.ToLower(strings.TrimSpace(m.Get("role").String()))
-			if role == "system" {
+			if role == "system" || role == "developer" {
 				continue
 			}
-			if role == "user" || role == "developer" {
+			if role == "user" {
 				collectPlainTexts(m.Get("content"), &parts)
+				continue
 			}
+			// 遇到 assistant、tool、function 等非首轮前置用户输入即停止
 			break
 		}
 	}
 
-	// OpenAI Responses: input 数组中的第一个 user 或 developer 元素
+	// OpenAI Responses: input 数组
 	if inp := gjson.GetBytes(body, "input"); inp.IsArray() {
 		for _, item := range inp.Array() {
+			// 如果不是标准 message（如 function_call、function_call_output 等），说明首轮前置 user 消息已结束
+			itemType := strings.ToLower(strings.TrimSpace(item.Get("type").String()))
+			if itemType != "" && itemType != "message" {
+				break
+			}
 			role := strings.ToLower(strings.TrimSpace(item.Get("role").String()))
-			if role == "system" {
+			if role == "system" || role == "developer" {
 				continue
 			}
-			if role == "user" || role == "developer" {
+			if role == "user" {
 				collectPlainTexts(item.Get("content"), &parts)
+				continue
 			}
+			// 遇到 assistant 等其它角色
 			break
 		}
 	}
 
-	// Gemini: contents 数组中的第一个 user 元素
+	// Gemini: contents 数组
 	if contents := gjson.GetBytes(body, "contents"); contents.IsArray() {
 		for _, c := range contents.Array() {
 			role := strings.ToLower(strings.TrimSpace(c.Get("role").String()))
+			if role == "system" {
+				continue
+			}
 			if role == "user" {
 				collectPlainTexts(c.Get("parts"), &parts)
+				continue
 			}
+			// 遇到 model 消息即停止
 			break
 		}
 	}
