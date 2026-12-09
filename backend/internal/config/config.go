@@ -101,6 +101,7 @@ type Config struct {
 	Dashboard               DashboardCacheConfig          `mapstructure:"dashboard_cache"`
 	DashboardAgg            DashboardAggregationConfig    `mapstructure:"dashboard_aggregation"`
 	UsageCleanup            UsageCleanupConfig            `mapstructure:"usage_cleanup"`
+	UsageUserInput          UsageUserInputConfig          `mapstructure:"usage_user_input"`
 	Concurrency             ConcurrencyConfig             `mapstructure:"concurrency"`
 	TokenRefresh            TokenRefreshConfig            `mapstructure:"token_refresh"`
 	SimpleMode              SimpleModeConfig              `mapstructure:"simple_mode" yaml:"simple_mode"`
@@ -1910,6 +1911,12 @@ type DashboardAggregationRetentionConfig struct {
 }
 
 // UsageCleanupConfig 使用记录清理任务配置
+// UsageUserInputConfig 用户输入记录的落盘位置。
+type UsageUserInputConfig struct {
+	// Dir 非空时按天写 JSONL 文件到该目录，替代数据库表 usage_user_inputs。
+	Dir string `mapstructure:"dir"`
+}
+
 type UsageCleanupConfig struct {
 	// Enabled: 是否启用清理任务执行器
 	Enabled bool `mapstructure:"enabled"`

@@ -21,6 +21,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/Wei-Shaw/sub2api/internal/setup"
 	"github.com/Wei-Shaw/sub2api/internal/web"
 
@@ -154,6 +155,15 @@ func runMainServer() {
 		log.Fatalf("Failed to initialize application: %v", err)
 	}
 	defer app.Cleanup()
+	// 仓储初始化时已注册数据库存储；配置了目录则改为按天写 JSONL 文件。
+	if dir := strings.TrimSpace(cfg.UsageUserInput.Dir); dir != "" {
+		store, err := service.NewFileUsageUserInputStore(dir)
+		if err != nil {
+			log.Fatalf("Failed to initialize usage user input file store: %v", err)
+		}
+		service.RegisterUsageUserInputStore(store)
+		log.Printf("Usage user inputs are written to %s", dir)
+	}
 	if app.PluginManager != nil {
 		if err := app.PluginManager.Start(context.Background()); err != nil {
 			log.Printf("Plugin manager started in degraded state: %v", err)
