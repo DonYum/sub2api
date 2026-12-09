@@ -987,8 +987,6 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			}
 			return
 		}
-		capacityShedRescueAttempt := capacityShedRescuePending
-		capacityShedRescuePending = false
 		// composite 账号池状态归属守卫：携带 previous_response_id 的池请求必须
 		// 命中状态归属账号（StickyPreviousHit），否则在任何转发之前明确拒绝——
 		// 不区分候选平台（CN A→CN B / CN→OpenCode / CN→openai 的未 hit 转移
@@ -1115,6 +1113,12 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		if slotResult != openAISlotAcquireOK {
 			return
 		}
+
+		// 救援标记只在真正转发前消费：之前任何跳过候选重选的分支（continuation
+		// 不支持、composite 策略拒绝、利润否决）都不能把它丢掉，否则下一个实际
+		// 转发的账号失败后会突破 #142 的一次救援上限。
+		capacityShedRescueAttempt := capacityShedRescuePending
+		capacityShedRescuePending = false
 
 		// Forward request
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
