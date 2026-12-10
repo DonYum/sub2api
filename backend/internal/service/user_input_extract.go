@@ -19,6 +19,10 @@ const (
 	userInputRetentionDays     = 30
 	userInputCleanupInterval   = 6 * time.Hour
 	userInputCleanupDelay      = 5 * time.Minute
+
+	// UserInputProtocolOpenAIAlphaSearch 是 Codex 联网搜索（/alpha/search）走安全审核时的 protocol。
+	// 搜索请求体的 input 会带上当轮用户问题，但它不是一次新的用户输入，不记录。
+	UserInputProtocolOpenAIAlphaSearch = "openai_alpha_search"
 )
 
 var (
@@ -387,7 +391,7 @@ func extractSanitizedUserInputAndRaftMessages(protocol string, body []byte) (str
 }
 
 func extractCleanUserInputTextAndRaftMessages(protocol string, body []byte) (string, []ExtractedRaftHumanMessage) {
-	if len(body) == 0 || !gjson.ValidBytes(body) {
+	if len(body) == 0 || protocol == UserInputProtocolOpenAIAlphaSearch || !gjson.ValidBytes(body) {
 		return "", nil
 	}
 

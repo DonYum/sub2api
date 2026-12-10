@@ -697,3 +697,16 @@ func TestRaftMessageDeduplicationPerAPIKey(t *testing.T) {
 		return res[key9Req1] == "[msg=41b202d8] @yunfeng: 第一条提问\n[msg=921a8965] @yunfeng: 第二条提问"
 	}, time.Second, 10*time.Millisecond)
 }
+
+// Codex 联网搜索（/alpha/search）请求体的 input 会带上当轮用户问题；每搜一次都记会让同一问题被重复记录。
+func TestExtractSanitizedUserInput_SkipsAlphaSearch(t *testing.T) {
+	body := []byte(`{"model":"gpt-6.2-astra","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"调研一下这个岗位怎么样"}]}],"commands":{"search_query":[{"q":"岗位 评价"}]}}`)
+
+	// 正对照：同一请求体按默认协议解析能提取出用户问题，说明跳过是 protocol 判定带来的。
+	if got := ExtractSanitizedUserInput("", body); got != "调研一下这个岗位怎么样" {
+		t.Fatalf("control: expected user text extracted with default protocol, got %q", got)
+	}
+	if got := ExtractSanitizedUserInput(UserInputProtocolOpenAIAlphaSearch, body); got != "" {
+		t.Fatalf("alpha search request must not be recorded, got %q", got)
+	}
+}
