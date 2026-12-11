@@ -524,6 +524,60 @@ func TestExtractSanitizedUserInput_ComprehensiveCases(t *testing.T) {
 			want: "",
 		},
 		{
+			name:     "InternalPlatform_Skip_MulticaQuickCreateAssistant",
+			protocol: ContentModerationProtocolAnthropicMessages,
+			body: `{
+				"messages":[
+					{"role":"user","content":"You are running as a quick-create assistant for a Multica workspace. A user captured the following input via the quick-create modal.\nUser input: > 你分析一下现在的角色设计"}
+				]
+			}`,
+			want: "",
+		},
+		{
+			name:     "InternalPlatform_Skip_MulticaChatAssistant",
+			protocol: ContentModerationProtocolOpenAIResponses,
+			body: `{
+				"input":[
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"You are running as a chat assistant for a Multica workspace.\n用户问：周报怎么写"}]}
+				]
+			}`,
+			want: "",
+		},
+		{
+			name:     "InternalPlatform_Skip_MulticaWakeupInLaterTurn",
+			protocol: ContentModerationProtocolAnthropicMessages,
+			body: `{
+				"messages":[
+					{"role":"user","content":"项目初始化完成"},
+					{"role":"assistant","content":"收到"},
+					{"role":"user","content":"You are running as a local coding agent for a Multica workspace. Your assigned issue ID is: X\n[NEW COMMENT] A user just left a new comment.\n> 补跑 026–030。"}
+				]
+			}`,
+			want: "",
+		},
+		{
+			name:     "InternalPlatform_Skip_MulticaStopHookGuidance",
+			protocol: ContentModerationProtocolAnthropicMessages,
+			body: `{
+				"messages":[
+					{"role":"user","content":"开始"},
+					{"role":"assistant","content":"好"},
+					{"role":"user","content":"Stop hook feedback: [ADDITIONAL GUIDANCE] Human \"jinyan.wang\" added guidance while you were working. Treat this as additional guidance for the same active task.\n- 先别部署"}
+				]
+			}`,
+			want: "",
+		},
+		{
+			name:     "InternalPlatform_Keep_StaffMentionsMulticaWorkspaceMidSentence",
+			protocol: ContentModerationProtocolAnthropicMessages,
+			body: `{
+				"messages":[
+					{"role":"user","content":"帮我看看为什么提示词里写 You are running as a chat assistant for a Multica workspace 会被截断"}
+				]
+			}`,
+			want: "帮我看看为什么提示词里写 You are running as a chat assistant for a Multica workspace 会被截断",
+		},
+		{
 			name:     "InternalPlatform_Keep_StaffQuotesMarkersInSubsequentTurn",
 			protocol: ContentModerationProtocolAnthropicMessages,
 			body: `{

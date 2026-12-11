@@ -427,6 +427,10 @@ func extractCleanUserInputTextAndRaftMessages(protocol string, body []byte) (str
 		if cleaned == "" || isSyntheticContinuationPrompt(cleaned) {
 			continue
 		}
+		// 和鸣平台生成的提示词（快速建任务、聊天助手、任务被新评论唤醒、运行中追加指示）可能出现在任意轮次，按开头识别后整条请求跳过。
+		if isMulticaPlatformPromptSegment(cleaned) {
+			return "", nil
+		}
 		if strings.HasPrefix(strings.TrimSpace(cleaned), "[target=") {
 			if directRaft := parseDirectWakeupRaftMessages(cleaned); len(directRaft) > 0 {
 				raftMsgs = append(raftMsgs, directRaft...)
@@ -487,6 +491,25 @@ func isInternalPlatformTraffic(body []byte) bool {
 		}
 	}
 
+	return false
+}
+
+// isMulticaPlatformPromptSegment 判断一段 user 文本是否以和鸣平台生成的提示词开头：
+// "You are running as a/an <角色> for a Multica workspace"（quick-create / chat assistant / local coding agent），
+// 或运行中追加指示 "Stop hook feedback: ... added guidance while you were working"。
+// 只看开头一小段，员工在对话中间提到 Multica 不受影响。
+func isMulticaPlatformPromptSegment(text string) bool {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	head := lower
+	if len(head) > 300 {
+		head = head[:300]
+	}
+	if strings.HasPrefix(lower, "you are running as ") && strings.Contains(head, "for a multica workspace") {
+		return true
+	}
+	if strings.HasPrefix(lower, "stop hook feedback:") && strings.Contains(head, "added guidance while you were working") {
+		return true
+	}
 	return false
 }
 
