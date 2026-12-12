@@ -568,6 +568,29 @@ func TestExtractSanitizedUserInput_ComprehensiveCases(t *testing.T) {
 			want: "",
 		},
 		{
+			name:     "InternalPlatform_Skip_ConsortRenamedFirstUserTaskPrompt",
+			protocol: ContentModerationProtocolOpenAIResponses,
+			body: `{
+				"input":[
+					{"type":"message","role":"developer","content":[{"type":"input_text","text":"You are Codex, a coding agent."}]},
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"You are running as a local coding agent for a Consort workspace.\n\nYour assigned issue ID is: X\n修一下登录页"}]}
+				]
+			}`,
+			want: "",
+		},
+		{
+			name:     "InternalPlatform_Skip_ConsortRenamedQuickCreateInLaterTurn",
+			protocol: ContentModerationProtocolAnthropicMessages,
+			body: `{
+				"messages":[
+					{"role":"user","content":"开始"},
+					{"role":"assistant","content":"好"},
+					{"role":"user","content":"You are running as a quick-create assistant for a Consort workspace. A user captured the following input via the quick-create modal.\nUser input: > 建个任务"}
+				]
+			}`,
+			want: "",
+		},
+		{
 			name:     "InternalPlatform_Keep_StaffMentionsMulticaWorkspaceMidSentence",
 			protocol: ContentModerationProtocolAnthropicMessages,
 			body: `{

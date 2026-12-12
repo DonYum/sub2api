@@ -478,7 +478,7 @@ func isInternalPlatformTraffic(body []byte) bool {
 		if strings.Contains(lowerSys, "an ai agent in raft") {
 			return true
 		}
-		if strings.Contains(lowerSys, "begin multica-runtime") || strings.Contains(lowerSys, "local coding agent for a multica workspace") {
+		if strings.Contains(lowerSys, "begin multica-runtime") || containsMulticaWorkspace(lowerSys, "local coding agent for a ") {
 			return true
 		}
 	}
@@ -486,7 +486,7 @@ func isInternalPlatformTraffic(body []byte) bool {
 	firstMsgText := collectInitialTurnUserTexts(body)
 	if firstMsgText != "" {
 		lowerFirst := strings.ToLower(firstMsgText)
-		if strings.Contains(lowerFirst, "begin multica-runtime") || strings.Contains(lowerFirst, "local coding agent for a multica workspace") {
+		if strings.Contains(lowerFirst, "begin multica-runtime") || containsMulticaWorkspace(lowerFirst, "local coding agent for a ") {
 			return true
 		}
 	}
@@ -504,11 +504,25 @@ func isMulticaPlatformPromptSegment(text string) bool {
 	if len(head) > 300 {
 		head = head[:300]
 	}
-	if strings.HasPrefix(lower, "you are running as ") && strings.Contains(head, "for a multica workspace") {
+	if strings.HasPrefix(lower, "you are running as ") && containsMulticaWorkspace(head, "for a ") {
 		return true
 	}
 	if strings.HasPrefix(lower, "stop hook feedback:") && strings.Contains(head, "added guidance while you were working") {
 		return true
+	}
+	return false
+}
+
+// multicaWorkspaceNames 是和鸣提示词里出现过的产品名（小写）。
+// 和鸣 12-12 起把提示词里的 Multica 改名为 Consort（brand.Rename），旧版本 daemon 仍发 Multica。
+var multicaWorkspaceNames = []string{"multica", "consort"}
+
+// containsMulticaWorkspace 判断小写文本里是否含 "<prefix><产品名> workspace"。
+func containsMulticaWorkspace(lower, prefix string) bool {
+	for _, name := range multicaWorkspaceNames {
+		if strings.Contains(lower, prefix+name+" workspace") {
+			return true
+		}
 	}
 	return false
 }
