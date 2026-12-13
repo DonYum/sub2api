@@ -46,7 +46,7 @@ func anthropicJSONResponse(body string) *http.Response {
 	}
 }
 
-func TestAnthropicPassthroughStream_RefusalDoesNotWriteAndFailovers(t *testing.T) {
+func TestAnthropicPassthroughStream_AccountRestrictionRefusalDoesNotWriteAndFailovers(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -55,12 +55,13 @@ func TestAnthropicPassthroughStream_RefusalDoesNotWriteAndFailovers(t *testing.T
 
 	// kiro.rs surfaces CONTENT_FILTERED as HTTP 200 + stop_reason=refusal.
 	// The explanation lives in stop_details and must not count as assistant text.
+	// This explanation says the account is restricted, so another account may work.
 	body := strings.Join([]string{
 		`event: message_start`,
 		`data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-5","stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}`,
 		``,
 		`event: message_delta`,
-		`data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":"content_filtered","explanation":"temporary model restriction"}},"usage":{"output_tokens":1}}`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":null,"explanation":"Your access to this model has been temporarily restricted due to excessive content refusals."}},"usage":{"output_tokens":1}}`,
 		``,
 		`event: message_stop`,
 		`data: {"type":"message_stop"}`,
@@ -83,7 +84,43 @@ func TestAnthropicPassthroughStream_RefusalDoesNotWriteAndFailovers(t *testing.T
 	require.False(t, c.Writer.Written(), "refusal must not commit a 200 stream before failover")
 	require.Empty(t, rec.Body.String())
 	require.NotContains(t, rec.Body.String(), "message_start")
-	require.NotContains(t, rec.Body.String(), "temporary model restriction")
+	require.NotContains(t, rec.Body.String(), "temporarily restricted")
+}
+
+func TestAnthropicPassthroughStream_ContentRefusalReturnedWithoutFailover(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	c.Set("anthropic_passthrough", true)
+
+	// A content refusal is about the request: every account would refuse it
+	// again and each refusal counts toward Kiro's per-account restriction.
+	body := strings.Join([]string{
+		`event: message_start`,
+		`data: {"type":"message_start","message":{"id":"msg_c","type":"message","role":"assistant","content":[],"model":"claude-opus-5-5","stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}`,
+		``,
+		`event: message_delta`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":"REASONING_EXTRACTION","explanation":"The selected model cannot continue this conversation."}},"usage":{"output_tokens":1}}`,
+		``,
+		`event: message_stop`,
+		`data: {"type":"message_stop"}`,
+		``,
+	}, "\n")
+
+	result, err := newAnthropicEmptyFailoverService().handleStreamingResponseAnthropicAPIKeyPassthrough(
+		context.Background(), anthropicSSEResponse(body), c, &Account{ID: 40, Name: "kiro", Platform: PlatformAnthropic}, time.Now(), "claude-opus-5-5",
+	)
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	var failoverErr *UpstreamFailoverError
+	require.False(t, errors.As(err, &failoverErr))
+	require.True(t, c.Writer.Written())
+	require.Contains(t, rec.Body.String(), "message_start")
+	require.Contains(t, rec.Body.String(), `"stop_reason":"refusal"`)
+	require.Contains(t, rec.Body.String(), "REASONING_EXTRACTION")
+	require.Contains(t, rec.Body.String(), "message_stop")
 }
 
 func TestAnthropicPassthroughStream_EmptyEndTurnDoesNotWriteAndFailovers(t *testing.T) {
@@ -298,12 +335,8 @@ func TestAnthropicNonStreaming_RefusalAndEmptyEndTurnFailover(t *testing.T) {
 		body string
 	}{
 		{
-			name: "refusal with stop_details",
-			body: `{"id":"msg_r","type":"message","role":"assistant","content":[],"stop_reason":"refusal","stop_details":{"type":"refusal","category":"content_filtered","explanation":"model restriction"},"usage":{"input_tokens":3,"output_tokens":1}}`,
-		},
-		{
-			name: "refusal explanation text still failovers before write",
-			body: `{"id":"msg_r2","type":"message","role":"assistant","content":[{"type":"text","text":"I must refuse this"}],"stop_reason":"refusal","usage":{"input_tokens":3,"output_tokens":4}}`,
+			name: "account restriction refusal",
+			body: `{"id":"msg_r","type":"message","role":"assistant","content":[],"stop_reason":"refusal","stop_details":{"type":"refusal","category":null,"explanation":"Your access to this model has been temporarily restricted due to excessive content refusals."},"usage":{"input_tokens":3,"output_tokens":1}}`,
 		},
 		{
 			name: "empty end_turn",
@@ -348,6 +381,47 @@ func TestAnthropicNonStreaming_RefusalAndEmptyEndTurnFailover(t *testing.T) {
 			require.True(t, IsAnthropicEmptyOrRefusalErrorBody(failoverErr.ResponseBody))
 			require.False(t, c.Writer.Written())
 			require.Empty(t, rec.Body.String())
+		})
+	}
+}
+
+func TestAnthropicNonStreaming_ContentRefusalReturnedWithoutFailover(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "kiro content filter category",
+			body: `{"id":"msg_c","type":"message","role":"assistant","content":[],"stop_reason":"refusal","stop_details":{"type":"refusal","category":"CYBER","explanation":"The selected model cannot continue this conversation."},"usage":{"input_tokens":3,"output_tokens":1}}`,
+		},
+		{
+			name: "refusal with text and no stop_details",
+			body: `{"id":"msg_c2","type":"message","role":"assistant","content":[{"type":"text","text":"I must refuse this"}],"stop_reason":"refusal","usage":{"input_tokens":3,"output_tokens":4}}`,
+		},
+	}
+	gin.SetMode(gin.TestMode)
+	for _, tc := range cases {
+		t.Run("passthrough/"+tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			usage, err := newAnthropicEmptyFailoverService().handleNonStreamingResponseAnthropicAPIKeyPassthrough(
+				context.Background(), anthropicJSONResponse(tc.body), c, &Account{ID: 53, Platform: PlatformAnthropic},
+			)
+			require.NoError(t, err)
+			require.NotNil(t, usage)
+			require.JSONEq(t, tc.body, rec.Body.String())
+		})
+		t.Run("messages/"+tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			usage, err := newAnthropicEmptyFailoverService().handleNonStreamingResponse(
+				context.Background(), anthropicJSONResponse(tc.body), c, &Account{ID: 54, Platform: PlatformAnthropic}, "claude-opus-5-5", "claude-opus-5-5",
+			)
+			require.NoError(t, err)
+			require.NotNil(t, usage)
+			require.Contains(t, rec.Body.String(), `"stop_reason":"refusal"`)
 		})
 	}
 }
