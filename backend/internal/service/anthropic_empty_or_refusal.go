@@ -27,16 +27,29 @@ const (
 // Sticky sessions do not block the failover this error triggers. The handler
 // adds the failed account to FailedAccountIDs, and both the load-aware and
 // legacy schedulers skip a sticky account that is in that exclusion set, so
-// the same request can move to another eligible account. Refusal and empty
-// end_turn are account+model specific for Claude/Kiro, unlike OpenAI/Codex
-// where the same session is expected to stay on one account.
+// the same request can move to another eligible account. Empty end_turn and
+// an account-level model restriction are account+model specific for
+// Claude/Kiro, unlike OpenAI/Codex where the same session is expected to stay
+// on one account.
+//
+// A content refusal (Kiro CONTENT_FILTERED with a category such as
+// REASONING_EXTRACTION, BIO or CYBER) is about the request, not the account:
+// every account refuses it again, and each refusal counts toward Kiro's
+// "excessive content refusals" restriction on that account. It is returned to
+// the client instead of failing over.
 type anthropicMessagesFailoverDetector struct {
-	sawText     bool
-	sawTool     bool
-	sawThinking bool
-	sawError    bool
-	stopReason  string
+	sawText            bool
+	sawTool            bool
+	sawThinking        bool
+	sawError           bool
+	stopReason         string
+	refusalExplanation string
 }
+
+// anthropicAccountRestrictionRefusalMarker is the text Kiro sends when the
+// account itself is blocked from the model, e.g. "Your access to this model
+// has been temporarily restricted due to excessive content refusals."
+const anthropicAccountRestrictionRefusalMarker = "temporarily restricted"
 
 func newAnthropicMessagesFailoverDetector() *anthropicMessagesFailoverDetector {
 	return &anthropicMessagesFailoverDetector{}
@@ -81,6 +94,8 @@ func (d *anthropicMessagesFailoverDetector) ObservePayload(payload []byte) {
 	// decides refusal / empty end_turn.
 	d.observeStopReason(gjson.GetBytes(payload, "stop_reason").String())
 	d.observeStopReason(gjson.GetBytes(payload, "delta.stop_reason").String())
+	d.observeRefusalExplanation(gjson.GetBytes(payload, "stop_details.explanation").String())
+	d.observeRefusalExplanation(gjson.GetBytes(payload, "delta.stop_details.explanation").String())
 
 	d.observeContentValue(gjson.GetBytes(payload, "content"))
 	d.observeContentValue(gjson.GetBytes(payload, "message.content"))
@@ -98,6 +113,18 @@ func (d *anthropicMessagesFailoverDetector) observeStopReason(reason string) {
 		return
 	}
 	d.stopReason = strings.ToLower(reason)
+}
+
+func (d *anthropicMessagesFailoverDetector) observeRefusalExplanation(explanation string) {
+	if explanation = strings.TrimSpace(explanation); explanation != "" {
+		d.refusalExplanation = explanation
+	}
+}
+
+// isAccountRestrictionRefusal reports whether a refusal says the account is
+// blocked from the model, which another account may not be.
+func (d *anthropicMessagesFailoverDetector) isAccountRestrictionRefusal() bool {
+	return strings.Contains(strings.ToLower(d.refusalExplanation), anthropicAccountRestrictionRefusalMarker)
 }
 
 func (d *anthropicMessagesFailoverDetector) observeContentValue(content gjson.Result) {
@@ -171,16 +198,17 @@ func (d *anthropicMessagesFailoverDetector) hasAssistantOutput() bool {
 }
 
 // ShouldFailover reports whether the response must not be returned as success.
-// stop_reason=refusal failovers even when stop_details carries an explanation
-// or the message also has assistant text, as long as the caller has not
-// written to the client yet. Empty end_turn / stop_sequence failover only
-// when there was no text, tool_use, or thinking/reasoning content.
+// stop_reason=refusal failovers only when the explanation says the account is
+// restricted from the model, as long as the caller has not written to the
+// client yet; a content refusal is returned to the client. Empty end_turn /
+// stop_sequence failover only when there was no text, tool_use, or
+// thinking/reasoning content.
 func (d *anthropicMessagesFailoverDetector) ShouldFailover() bool {
 	if d == nil || d.sawError {
 		return false
 	}
 	if d.stopReason == "refusal" {
-		return true
+		return d.isAccountRestrictionRefusal()
 	}
 	if d.hasAssistantOutput() {
 		return false
