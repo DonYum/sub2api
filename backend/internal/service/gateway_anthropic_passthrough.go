@@ -562,6 +562,12 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			}
 			if ev.err != nil {
 				if sawTerminalEvent {
+					// A complete turn still buffered (e.g. a content refusal) must reach
+					// the client even when the upstream ends with a read error.
+					if !clientOutputStarted && !clientDisconnected {
+						writePending()
+						clientOutputStarted = !clientDisconnected
+					}
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, nil
 				}
 				if clientDisconnected {
