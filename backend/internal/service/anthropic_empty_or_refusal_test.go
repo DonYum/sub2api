@@ -123,6 +123,42 @@ func TestAnthropicPassthroughStream_ContentRefusalReturnedWithoutFailover(t *tes
 	require.Contains(t, rec.Body.String(), "message_stop")
 }
 
+func TestAnthropicPassthroughStream_ContentRefusalThenReadErrorStillWritten(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	// The buffered refusal must not be dropped when the upstream ends with a
+	// read error after message_stop.
+	resp := anthropicSSEResponse("")
+	resp.Body = &streamReadCloser{
+		payload: []byte(strings.Join([]string{
+			`event: message_start`,
+			`data: {"type":"message_start","message":{"id":"msg_ce","type":"message","role":"assistant","content":[],"model":"claude-opus-5-5","stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}`,
+			``,
+			`event: message_delta`,
+			`data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":"BIO","explanation":"The selected model cannot continue this conversation."}},"usage":{"output_tokens":1}}`,
+			``,
+			`event: message_stop`,
+			`data: {"type":"message_stop"}`,
+			``,
+		}, "\n")),
+		err: io.ErrUnexpectedEOF,
+	}
+
+	result, err := newAnthropicEmptyFailoverService().handleStreamingResponseAnthropicAPIKeyPassthrough(
+		context.Background(), resp, c, &Account{ID: 39, Platform: PlatformAnthropic}, time.Now(), "claude-opus-5-5",
+	)
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.True(t, c.Writer.Written())
+	require.Contains(t, rec.Body.String(), "message_start")
+	require.Contains(t, rec.Body.String(), `"stop_reason":"refusal"`)
+	require.Contains(t, rec.Body.String(), "message_stop")
+}
+
 func TestAnthropicPassthroughStream_EmptyEndTurnDoesNotWriteAndFailovers(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
