@@ -37,19 +37,20 @@ const (
 // every account refuses it again, and each refusal counts toward Kiro's
 // "excessive content refusals" restriction on that account. It is returned to
 // the client instead of failing over.
+//
+// A refusal without a category is treated as the account being blocked from
+// the model, which another account may not be. Kiro sends those with
+// category=null and wording that varies, e.g. "Your access to this model has
+// been temporarily restricted due to excessive content refusals." or "Your
+// access to this model is restricted. ..."
 type anthropicMessagesFailoverDetector struct {
-	sawText            bool
-	sawTool            bool
-	sawThinking        bool
-	sawError           bool
-	stopReason         string
-	refusalExplanation string
+	sawText         bool
+	sawTool         bool
+	sawThinking     bool
+	sawError        bool
+	stopReason      string
+	refusalCategory string
 }
-
-// anthropicAccountRestrictionRefusalMarker is the text Kiro sends when the
-// account itself is blocked from the model, e.g. "Your access to this model
-// has been temporarily restricted due to excessive content refusals."
-const anthropicAccountRestrictionRefusalMarker = "temporarily restricted"
 
 func newAnthropicMessagesFailoverDetector() *anthropicMessagesFailoverDetector {
 	return &anthropicMessagesFailoverDetector{}
@@ -94,8 +95,8 @@ func (d *anthropicMessagesFailoverDetector) ObservePayload(payload []byte) {
 	// decides refusal / empty end_turn.
 	d.observeStopReason(gjson.GetBytes(payload, "stop_reason").String())
 	d.observeStopReason(gjson.GetBytes(payload, "delta.stop_reason").String())
-	d.observeRefusalExplanation(gjson.GetBytes(payload, "stop_details.explanation").String())
-	d.observeRefusalExplanation(gjson.GetBytes(payload, "delta.stop_details.explanation").String())
+	d.observeRefusalCategory(gjson.GetBytes(payload, "stop_details.category").String())
+	d.observeRefusalCategory(gjson.GetBytes(payload, "delta.stop_details.category").String())
 
 	d.observeContentValue(gjson.GetBytes(payload, "content"))
 	d.observeContentValue(gjson.GetBytes(payload, "message.content"))
@@ -115,16 +116,17 @@ func (d *anthropicMessagesFailoverDetector) observeStopReason(reason string) {
 	d.stopReason = strings.ToLower(reason)
 }
 
-func (d *anthropicMessagesFailoverDetector) observeRefusalExplanation(explanation string) {
-	if explanation = strings.TrimSpace(explanation); explanation != "" {
-		d.refusalExplanation = explanation
+func (d *anthropicMessagesFailoverDetector) observeRefusalCategory(category string) {
+	if category = strings.TrimSpace(category); category != "" {
+		d.refusalCategory = category
 	}
 }
 
-// isAccountRestrictionRefusal reports whether a refusal says the account is
-// blocked from the model, which another account may not be.
+// isAccountRestrictionRefusal reports whether a refusal is about the account
+// (no category, no assistant output) rather than the request content (has a
+// category, or the model wrote its own refusal text).
 func (d *anthropicMessagesFailoverDetector) isAccountRestrictionRefusal() bool {
-	return strings.Contains(strings.ToLower(d.refusalExplanation), anthropicAccountRestrictionRefusalMarker)
+	return d.refusalCategory == "" && !d.hasAssistantOutput()
 }
 
 func (d *anthropicMessagesFailoverDetector) observeContentValue(content gjson.Result) {
@@ -198,9 +200,9 @@ func (d *anthropicMessagesFailoverDetector) hasAssistantOutput() bool {
 }
 
 // ShouldFailover reports whether the response must not be returned as success.
-// stop_reason=refusal failovers only when the explanation says the account is
-// restricted from the model, as long as the caller has not written to the
-// client yet; a content refusal is returned to the client. Empty end_turn /
+// stop_reason=refusal failovers only when it has no category (the account is
+// restricted from the model), as long as the caller has not written to the
+// client yet; a content refusal (has a category) is returned to the client. Empty end_turn /
 // stop_sequence failover only when there was no text, tool_use, or
 // thinking/reasoning content.
 func (d *anthropicMessagesFailoverDetector) ShouldFailover() bool {

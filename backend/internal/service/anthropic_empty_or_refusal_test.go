@@ -46,7 +46,21 @@ func anthropicJSONResponse(body string) *http.Response {
 	}
 }
 
+// Kiro account-level restrictions come with category=null; the wording varies.
+var anthropicAccountRestrictionExplanations = map[string]string{
+	"temporarily restricted": "Your access to this model has been temporarily restricted due to excessive content refusals.",
+	"is restricted":          "Your access to this model is restricted. You can continue using other available models. Contact support if you believe this is a mistake.",
+}
+
 func TestAnthropicPassthroughStream_AccountRestrictionRefusalDoesNotWriteAndFailovers(t *testing.T) {
+	for name, explanation := range anthropicAccountRestrictionExplanations {
+		t.Run(name, func(t *testing.T) {
+			testAnthropicPassthroughStreamAccountRestrictionRefusal(t, explanation)
+		})
+	}
+}
+
+func testAnthropicPassthroughStreamAccountRestrictionRefusal(t *testing.T, explanation string) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -55,13 +69,13 @@ func TestAnthropicPassthroughStream_AccountRestrictionRefusalDoesNotWriteAndFail
 
 	// kiro.rs surfaces CONTENT_FILTERED as HTTP 200 + stop_reason=refusal.
 	// The explanation lives in stop_details and must not count as assistant text.
-	// This explanation says the account is restricted, so another account may work.
+	// No category means the account is restricted, so another account may work.
 	body := strings.Join([]string{
 		`event: message_start`,
 		`data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"claude-sonnet-4-5","stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}`,
 		``,
 		`event: message_delta`,
-		`data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":null,"explanation":"Your access to this model has been temporarily restricted due to excessive content refusals."}},"usage":{"output_tokens":1}}`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":{"type":"refusal","category":null,"explanation":"` + explanation + `"}},"usage":{"output_tokens":1}}`,
 		``,
 		`event: message_stop`,
 		`data: {"type":"message_stop"}`,
@@ -84,7 +98,7 @@ func TestAnthropicPassthroughStream_AccountRestrictionRefusalDoesNotWriteAndFail
 	require.False(t, c.Writer.Written(), "refusal must not commit a 200 stream before failover")
 	require.Empty(t, rec.Body.String())
 	require.NotContains(t, rec.Body.String(), "message_start")
-	require.NotContains(t, rec.Body.String(), "temporarily restricted")
+	require.NotContains(t, rec.Body.String(), "restricted")
 }
 
 func TestAnthropicPassthroughStream_ContentRefusalReturnedWithoutFailover(t *testing.T) {
@@ -373,6 +387,10 @@ func TestAnthropicNonStreaming_RefusalAndEmptyEndTurnFailover(t *testing.T) {
 		{
 			name: "account restriction refusal",
 			body: `{"id":"msg_r","type":"message","role":"assistant","content":[],"stop_reason":"refusal","stop_details":{"type":"refusal","category":null,"explanation":"Your access to this model has been temporarily restricted due to excessive content refusals."},"usage":{"input_tokens":3,"output_tokens":1}}`,
+		},
+		{
+			name: "account restriction refusal without temporarily",
+			body: `{"id":"msg_r2","type":"message","role":"assistant","content":[],"stop_reason":"refusal","stop_details":{"type":"refusal","category":null,"explanation":"Your access to this model is restricted. You can continue using other available models. Contact support if you believe this is a mistake."},"usage":{"input_tokens":3,"output_tokens":1}}`,
 		},
 		{
 			name: "empty end_turn",
