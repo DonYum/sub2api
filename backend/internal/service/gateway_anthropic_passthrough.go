@@ -255,6 +255,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 	var clientDisconnect bool
 	if input.RequestStream {
 		streamResult, err := s.handleStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, account, input.StartTime, input.RequestModel)
+		recordAnthropicContentRefusalIfAny(ctx, c, account, input.RequestModel, input.Body)
 		if err != nil {
 			// 流中断时保留已观测到的 usage 与错误一起返回，避免上游已计量的请求
 			// 完全漏记漏计费（issue #5148）。
@@ -268,6 +269,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		clientDisconnect = streamResult.clientDisconnect
 	} else {
 		usage, err = s.handleNonStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, account)
+		recordAnthropicContentRefusalIfAny(ctx, c, account, input.RequestModel, input.Body)
 		if err != nil {
 			return nil, err
 		}
@@ -427,6 +429,8 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	var pending bytes.Buffer
 	clientOutputStarted := false
 	refusalDetector := newAnthropicMessagesFailoverDetector()
+	// 内容拒答不换号、原样返回；无论流以何种方式结束，都把类别交给转发层记录。
+	defer markAnthropicContentRefusal(c, refusalDetector)
 
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := defaultMaxLineSize
@@ -924,6 +928,7 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 		if detector.ShouldFailover() {
 			return nil, s.newAnthropicEmptyOrRefusalFailoverError(c, resp, account, detector)
 		}
+		markAnthropicContentRefusal(c, detector)
 	}
 
 	usage := parseClaudeUsageFromResponseBody(body)
