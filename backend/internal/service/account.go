@@ -1211,6 +1211,14 @@ func (a *Account) ResolveCompactMappedModel(requestedModel string) (mappedModel 
 	return requestedModel, false
 }
 
+func normalizeAntigravityAPIKeyBaseURL(baseURL string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if strings.HasSuffix(strings.ToLower(trimmed), "/antigravity") {
+		return trimmed
+	}
+	return trimmed + "/antigravity"
+}
+
 func (a *Account) GetBaseURL() string {
 	if a.Type != AccountTypeAPIKey {
 		return ""
@@ -1224,20 +1232,20 @@ func (a *Account) GetBaseURL() string {
 		return "https://api.anthropic.com"
 	}
 	if a.Platform == PlatformAntigravity {
-		return strings.TrimRight(baseURL, "/") + "/antigravity"
+		return normalizeAntigravityAPIKeyBaseURL(baseURL)
 	}
 	return baseURL
 }
 
 // GetGeminiBaseURL 返回 Gemini 兼容端点的 base URL。
-// Antigravity 平台的 APIKey 账号自动拼接 /antigravity。
+// Antigravity 平台的 APIKey 账号自动拼接 /antigravity（若已带后缀则不重复拼接）。
 func (a *Account) GetGeminiBaseURL(defaultBaseURL string) string {
 	baseURL := strings.TrimSpace(a.GetCredential("base_url"))
 	if baseURL == "" {
 		return defaultBaseURL
 	}
 	if a.Platform == PlatformAntigravity && a.Type == AccountTypeAPIKey {
-		return strings.TrimRight(baseURL, "/") + "/antigravity"
+		return normalizeAntigravityAPIKeyBaseURL(baseURL)
 	}
 	return baseURL
 }
