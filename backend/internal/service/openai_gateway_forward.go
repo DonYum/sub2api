@@ -20,7 +20,7 @@ import (
 )
 
 // Forward forwards request to OpenAI API
-func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
+func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (result *OpenAIForwardResult, forwardErr error) {
 	if openaivideo.File(ctx) != nil {
 		return s.forwardOpenAICodexVideoRead(ctx, c, account, body)
 	}
@@ -1156,8 +1156,23 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	// connection reset that happened before any byte reached the client. The
 	// retry stays on the same account and is invisible to failover accounting.
 	connectionResetRetryUsed := false
+	emptyRetried := false
+	// Every error from the replay, including a transport failure or a 429,
+	// must terminate this request before the handler can select another account.
+	defer func() {
+		var failure *UpstreamFailoverError
+		if emptyRetried && errors.As(forwardErr, &failure) {
+			stopped := *failure
+			stopped.NextAccountAction = NextAccountStop
+			stopped.RetryableOnSameAccount = false
+			forwardErr = &stopped
+		}
+	}()
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
 	for {
+		if emptyRetried && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		// Build upstream request
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 		var headerGuard *openAIFirstOutputHeaderGuard
@@ -1232,6 +1247,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 
 		// Handle error response
 		if resp.StatusCode >= 400 {
+			if emptyRetried {
+				defer resp.Body.Close()
+				return s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
+			}
 			respBody := s.readUpstreamErrorBody(resp)
 			_ = resp.Body.Close()
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
@@ -1364,7 +1383,19 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		searchCount := 0
 		var imageOutputSizes []string
 		if reqStream {
-			streamResult, err := s.handleStreamingResponseWithReasoning(ctx, resp, c, account, startTime, originalModel, upstreamModel, reasoningEffortValue)
+			allowEmptyRetry := !emptyRetried && upstreamReq.GetBody != nil && !isOpenAIResponsesCompactPath(c)
+			streamResult, err := s.handleStreamingResponseWithReasoning(ctx, resp, c, account, startTime, originalModel, upstreamModel, reasoningEffortValue, allowEmptyRetry)
+			if emptyRetried && err != nil {
+				return nil, err
+			}
+			if errors.Is(err, errOpenAIEmptyResponseRetry) {
+				_ = resp.Body.Close()
+				emptyRetried = true
+				connectionResetRetryUsed = true
+				beginUpstreamResponseModelObservation(c)
+				logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying empty response once on same account: account_id=%d model=%s", account.ID, upstreamModel)
+				continue
+			}
 			if err != nil {
 				// #8933: the upstream stream was reset after the connection was
 				// established but before any byte reached the client. Replay once on
