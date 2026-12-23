@@ -89,10 +89,10 @@ func TestExtractSanitizedUserInput_ComprehensiveCases(t *testing.T) {
 			body: `{
 				"input":[
 					{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context><cwd>/work</cwd></environment_context>"}]},
-					{"type":"message","role":"user","content":[{"type":"input_text","text":"我的命令是 wget -q \"https://internal.example.com/pkg.tgz\" 且 key 是 sk-proj-1234567890abcdefghijklmnop"}]}
+					{"type":"message","role":"user","content":[{"type":"input_text","text":"我的命令是 wget -q \"https://internal.example.com/pkg.tgz?token=supersecret123\" 且 key 是 sk-proj-1234567890abcdefghijklmnop"}]}
 				]
 			}`,
-			want: `我的命令是 wget -q "[已脱敏]" 且 key 是 [已脱敏]`,
+			want: `我的命令是 wget -q "https://internal.example.com/pkg.tgz?token=[已脱敏]" 且 key 是 [已脱敏]`,
 		},
 		{
 			name:     "OpenAIChat_WorkBuddyUserQueryAndImageStrip",
