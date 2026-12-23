@@ -60,6 +60,15 @@ func TestGetBaseURL(t *testing.T) {
 			expected: "https://upstream.example.com/antigravity",
 		},
 		{
+			name: "antigravity apikey does not duplicate existing /antigravity suffix",
+			account: Account{
+				Type:        AccountTypeAPIKey,
+				Platform:    PlatformAntigravity,
+				Credentials: map[string]any{"base_url": "http://54.164.225.230:8080/antigravity/"},
+			},
+			expected: "http://54.164.225.230:8080/antigravity",
+		},
+		{
 			name: "antigravity non-apikey returns empty",
 			account: Account{
 				Type:        AccountTypeOAuth,
@@ -123,6 +132,15 @@ func TestGetGeminiBaseURL(t *testing.T) {
 				Credentials: map[string]any{"base_url": "https://upstream.example.com/"},
 			},
 			expected: "https://upstream.example.com/antigravity",
+		},
+		{
+			name: "antigravity apikey does not duplicate existing /antigravity suffix",
+			account: Account{
+				Type:        AccountTypeAPIKey,
+				Platform:    PlatformAntigravity,
+				Credentials: map[string]any{"base_url": "http://54.164.225.230:8080/antigravity"},
+			},
+			expected: "http://54.164.225.230:8080/antigravity",
 		},
 		{
 			name: "antigravity oauth does NOT append /antigravity",

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -66,4 +67,17 @@ func downstreamRejectsSSEComments(c *gin.Context) bool {
 	}
 	return geminiClientRejectsSSEComments(c.GetHeader("User-Agent")) ||
 		geminiClientRejectsSSEComments(c.GetHeader("X-Goog-Api-Client"))
+}
+
+// forwardGeminiClientHintHeaders 透传客户端识别头给上游（如上游同为 sub2api 时可据此关闭 SSE 注释心跳）。
+func forwardGeminiClientHintHeaders(c *gin.Context, upstreamReq *http.Request) {
+	if c == nil || c.Request == nil || upstreamReq == nil {
+		return
+	}
+	if ua := strings.TrimSpace(c.GetHeader("User-Agent")); ua != "" {
+		upstreamReq.Header.Set("User-Agent", ua)
+	}
+	if apiClient := strings.TrimSpace(c.GetHeader("X-Goog-Api-Client")); apiClient != "" {
+		upstreamReq.Header.Set("X-Goog-Api-Client", apiClient)
+	}
 }

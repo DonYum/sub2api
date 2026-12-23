@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -115,4 +116,150 @@ func TestAntigravityGeminiStreamSkipsCommentKeepaliveForOldJSGenai(t *testing.T)
 	for _, event := range strings.Split(out, "\n\n") {
 		require.False(t, strings.HasPrefix(event, ":"), "js-genai < 1.32 must never receive an SSE comment event, got %q", event)
 	}
+}
+
+func runGeminiNativeStream(t *testing.T, headers map[string]string, rawBody string, isOAuth bool) (string, *geminiNativeStreamResult) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	svc := &GeminiMessagesCompatService{
+		cfg: &config.Config{
+			Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize},
+		},
+	}
+	c, recorder := newAntigravityCompatContext(http.MethodPost, "/antigravity/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse", nil)
+	for k, v := range headers {
+		c.Request.Header.Set(k, v)
+	}
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream; charset=utf-8"}},
+		Body:       io.NopCloser(strings.NewReader(rawBody)),
+	}
+	res, err := svc.handleNativeStreamingResponse(c, resp, time.Now(), isOAuth, &Account{ID: 80, Platform: PlatformAntigravity, Type: AccountTypeAPIKey}, "req-native-sse")
+	require.NoError(t, err)
+	return recorder.Body.String(), res
+}
+
+func TestGeminiNativeStreamStripsSSECommentsForGoGenai(t *testing.T) {
+	upstream := ":\n\n" +
+		`data: {"candidates":[{"content":{"parts":[{"text":"part1"}]}}]}` + "\n\n" +
+		":\n\n" +
+		": keep-alive\n\n" +
+		`data: {"candidates":[{"content":{"parts":[{"text":"part2"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":34}}` + "\n\n" +
+		":"
+
+	out, res := runGeminiNativeStream(t, map[string]string{
+		"User-Agent": "google-genai-sdk/1.85.0 gl-go/go1.28-20261211-RC00",
+	}, upstream, false)
+
+	want := `data: {"candidates":[{"content":{"parts":[{"text":"part1"}]}}]}` + "\n\n" +
+		`data: {"candidates":[{"content":{"parts":[{"text":"part2"}],"role":"model"},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":34}}` + "\n\n"
+	require.Equal(t, want, out)
+	require.True(t, res.finished)
+	require.Equal(t, 12, res.usage.InputTokens)
+	require.Equal(t, 34, res.usage.OutputTokens)
+}
+
+func TestGeminiNativeStreamStripsSSECommentsForOldJSGenaiViaApiClientHeader(t *testing.T) {
+	upstream := `data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}` + "\n\n:\n\n"
+	out, _ := runGeminiNativeStream(t, map[string]string{
+		"User-Agent":        "GeminiCLI-tui/0.68.0/gemini-4-argon-high (linux; x64; terminal)",
+		"X-Goog-Api-Client": "google-genai-sdk/1.30.0 gl-node/v24.22.3",
+	}, upstream, false)
+
+	require.Equal(t, `data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`+"\n\n", out)
+}
+
+func TestGeminiNativeStreamPreservesEventSeparatorWhenCommentPrecedesBlankLine(t *testing.T) {
+	upstream := `data: {"candidates":[{"content":{"parts":[{"text":"a"}]}}]}` + "\n:\n\n" +
+		`data: {"candidates":[{"content":{"parts":[{"text":"b"}]}}]}` + "\n\n"
+	out, _ := runGeminiNativeStream(t, map[string]string{
+		"User-Agent": "google-genai-sdk/1.85.0 gl-go/go1.28",
+	}, upstream, false)
+
+	want := `data: {"candidates":[{"content":{"parts":[{"text":"a"}]}}]}` + "\n\n" +
+		`data: {"candidates":[{"content":{"parts":[{"text":"b"}]}}]}` + "\n\n"
+	require.Equal(t, want, out)
+}
+
+func TestGeminiNativeStreamKeepsSSECommentsForOrdinaryClients(t *testing.T) {
+	upstream := `data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}` + "\n\n:\n\n"
+	out, _ := runGeminiNativeStream(t, map[string]string{
+		"User-Agent": "curl/8.7.1",
+	}, upstream, false)
+
+	require.Equal(t, upstream, out)
+}
+
+func TestGeminiNativeStreamPreservesNonSSEFallbackBodyForGoGenai(t *testing.T) {
+	upstream := `{"error":{"code":500,"message":"upstream failed"}}`
+	out, _ := runGeminiNativeStream(t, map[string]string{
+		"User-Agent": "google-genai-sdk/1.85.0 gl-go/go1.28",
+	}, upstream, false)
+
+	require.Equal(t, upstream, out)
+}
+
+func TestForwardGeminiClientHintHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := newAntigravityCompatContext(http.MethodPost, "/antigravity/v1beta/models/gemini-4-carbon:streamGenerateContent", nil)
+	c.Request.Header.Set("User-Agent", "google-genai-sdk/1.85.0 gl-go/go1.28")
+	c.Request.Header.Set("X-Goog-Api-Client", "google-genai-sdk/1.30.0 gl-node/v24.22.3")
+
+	upstreamReq, err := http.NewRequest(http.MethodPost, "http://upstream.test/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse", nil)
+	require.NoError(t, err)
+
+	forwardGeminiClientHintHeaders(c, upstreamReq)
+	require.Equal(t, "google-genai-sdk/1.85.0 gl-go/go1.28", upstreamReq.Header.Get("User-Agent"))
+	require.Equal(t, "google-genai-sdk/1.30.0 gl-node/v24.22.3", upstreamReq.Header.Get("X-Goog-Api-Client"))
+}
+
+func TestGeminiForwardNativeAPIKeyForwardsClientHintsAndStripsSSEComments(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstreamBody := `data: {"candidates":[{"content":{"parts":[{"text":"part1"}]}}]}` + "\n\n" +
+		":\n\n" +
+		`data: {"candidates":[{"content":{"parts":[{"text":"part2"}]}}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":7}}` + "\n\n"
+	upstreamStub := &geminiCompatHTTPUpstreamStub{
+		response: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream; charset=utf-8"}},
+			Body:       io.NopCloser(strings.NewReader(upstreamBody)),
+		},
+	}
+	svc := &GeminiMessagesCompatService{
+		httpUpstream: upstreamStub,
+		cfg: &config.Config{
+			Security: config.SecurityConfig{
+				URLAllowlist: config.URLAllowlistConfig{AllowInsecureHTTP: true},
+			},
+		},
+	}
+
+	c, rec := newAntigravityCompatContext(http.MethodPost, "/antigravity/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse", nil)
+	c.Request.Header.Set("User-Agent", "google-genai-sdk/1.85.0 gl-go/go1.28-20261211-RC00")
+	c.Request.Header.Set("X-Goog-Api-Client", "gl-go/go1.28")
+
+	account := &Account{
+		ID:       80,
+		Name:     "Antigravity",
+		Platform: PlatformAntigravity,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":  "upstream-key",
+			"base_url": "http://example.com:8080",
+		},
+	}
+
+	res, err := svc.ForwardNative(context.Background(), c, account, "gemini-4-carbon", "streamGenerateContent", true, []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.NotNil(t, upstreamStub.lastReq)
+	require.Equal(t, "google-genai-sdk/1.85.0 gl-go/go1.28-20261211-RC00", upstreamStub.lastReq.Header.Get("User-Agent"))
+	require.Equal(t, "gl-go/go1.28", upstreamStub.lastReq.Header.Get("X-Goog-Api-Client"))
+
+	want := `data: {"candidates":[{"content":{"parts":[{"text":"part1"}]}}]}` + "\n\n" +
+		`data: {"candidates":[{"content":{"parts":[{"text":"part2"}]}}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":7}}` + "\n\n"
+	require.Equal(t, want, rec.Body.String())
+	require.Equal(t, 5, res.Usage.InputTokens)
+	require.Equal(t, 7, res.Usage.OutputTokens)
 }
