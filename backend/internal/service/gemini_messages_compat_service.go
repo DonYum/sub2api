@@ -1186,6 +1186,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 			}
 			upstreamReq.Header.Set("Content-Type", "application/json")
 			upstreamReq.Header.Set("x-goog-api-key", apiKey)
+			forwardGeminiClientHintHeaders(c, upstreamReq)
 			return upstreamReq, "x-request-id", nil
 		}
 		requestIDHeader = "x-request-id"
@@ -3032,6 +3033,8 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 	fallback := &geminiSSEFallbackBody{}
 	clientDisconnect := false
 	finished := false
+	rejectComments := downstreamRejectsSSEComments(c)
+	needsEventSeparator := false
 
 	for {
 		line, err := reader.ReadLineString()
@@ -3043,6 +3046,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 				// Keepalive / done markers
 				if payload == "" || payload == "[DONE]" {
 					_, _ = io.WriteString(c.Writer, line)
+					needsEventSeparator = true
 					flusher.Flush()
 				} else {
 					var rawToWrite string
@@ -3081,10 +3085,21 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 					if isOAuth {
 						// SSE format requires double newline (\n\n) to separate events
 						_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", rawToWrite)
+						needsEventSeparator = false
 					} else {
 						// Pass-through for AI Studio responses.
 						_, _ = io.WriteString(c.Writer, line)
+						needsEventSeparator = true
 					}
+					flusher.Flush()
+				}
+			} else if rejectComments && strings.HasPrefix(trimmed, ":") {
+				// 过滤上游 SSE 注释/心跳帧（如 ":\n\n"），防止 go-genai / python-genai / 旧版 js-genai 断流。
+			} else if rejectComments && trimmed == "" {
+				// 仅保留实际写入过帧内容后的事件分隔空行，避免过滤注释行后残留孤立空行。
+				if needsEventSeparator {
+					_, _ = io.WriteString(c.Writer, line)
+					needsEventSeparator = false
 					flusher.Flush()
 				}
 			} else {
@@ -3092,6 +3107,7 @@ func (s *GeminiMessagesCompatService) handleNativeStreamingResponse(c *gin.Conte
 					fallback.AddLine(trimmed)
 				}
 				_, _ = io.WriteString(c.Writer, line)
+				needsEventSeparator = trimmed != ""
 				flusher.Flush()
 			}
 		}
