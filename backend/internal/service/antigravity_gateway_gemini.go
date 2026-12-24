@@ -624,8 +624,15 @@ func ensureGeminiFunctionCallIDs(body []byte) []byte {
 		return body
 	}
 
+	type pendingFunctionCall struct {
+		id        string
+		fc        map[string]any
+		generated bool
+	}
+
 	modified := false
-	pending := map[string][]string{}
+	pending := map[string][]pendingFunctionCall{}
+	turnIDs := map[string]struct{}{}
 	for ci, c := range contentsAny {
 		cm, ok := c.(map[string]any)
 		if !ok {
@@ -637,7 +644,8 @@ func ensureGeminiFunctionCallIDs(body []byte) []byte {
 		}
 		if role, _ := cm["role"].(string); role == "model" {
 			// Only calls from the latest model turn can still be answered.
-			pending = map[string][]string{}
+			pending = map[string][]pendingFunctionCall{}
+			turnIDs = map[string]struct{}{}
 		}
 		for pi, p := range partsAny {
 			pm, ok := p.(map[string]any)
@@ -645,23 +653,49 @@ func ensureGeminiFunctionCallIDs(body []byte) []byte {
 				continue
 			}
 			if fc, ok := pm["functionCall"].(map[string]any); ok {
+				name, _ := fc["name"].(string)
 				if id, _ := fc["id"].(string); strings.TrimSpace(id) != "" {
+					pending[name] = append(pending[name], pendingFunctionCall{id: id, fc: fc})
+					turnIDs[id] = struct{}{}
 					continue
 				}
-				name, _ := fc["name"].(string)
 				id := fmt.Sprintf("call_%d_%d", ci, pi)
 				fc["id"] = id
-				pending[name] = append(pending[name], id)
+				pending[name] = append(pending[name], pendingFunctionCall{id: id, fc: fc, generated: true})
+				turnIDs[id] = struct{}{}
 				modified = true
 				continue
 			}
 			if fr, ok := pm["functionResponse"].(map[string]any); ok {
+				name, _ := fr["name"].(string)
 				if id, _ := fr["id"].(string); strings.TrimSpace(id) != "" {
+					if queue := pending[name]; len(queue) > 0 {
+						matched := false
+						for qi, entry := range queue {
+							if entry.id == id {
+								pending[name] = append(queue[:qi], queue[qi+1:]...)
+								matched = true
+								break
+							}
+						}
+						if !matched {
+							if _, exists := turnIDs[id]; !exists {
+								for qi, entry := range queue {
+									if entry.generated {
+										entry.fc["id"] = id
+										turnIDs[id] = struct{}{}
+										pending[name] = append(queue[:qi], queue[qi+1:]...)
+										modified = true
+										break
+									}
+								}
+							}
+						}
+					}
 					continue
 				}
-				name, _ := fr["name"].(string)
 				if queue := pending[name]; len(queue) > 0 {
-					fr["id"] = queue[0]
+					fr["id"] = queue[0].id
 					pending[name] = queue[1:]
 					modified = true
 				}
