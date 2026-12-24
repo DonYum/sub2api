@@ -89,6 +89,62 @@ func TestEnsureGeminiFunctionCallIDs_NoFunctionCallUnchanged(t *testing.T) {
 	require.Equal(t, string(body), string(ensureGeminiFunctionCallIDs(body)))
 }
 
+func TestEnsureGeminiFunctionCallIDs_MixedPresentAndMissingIDs(t *testing.T) {
+	t.Run("functionCall has id and functionResponse misses id", func(t *testing.T) {
+		body := []byte(`{"contents":[
+			{"role":"model","parts":[
+				{"functionCall":{"id":"toolu_existing_1","name":"run_command","args":{"cmd":"ls"}}},
+				{"functionCall":{"id":"toolu_existing_2","name":"run_command","args":{"cmd":"pwd"}}}
+			]},
+			{"role":"user","parts":[
+				{"functionResponse":{"name":"run_command","response":{"out":"a"}}},
+				{"functionResponse":{"name":"run_command","response":{"out":"b"}}}
+			]}
+		]}`)
+
+		parts := geminiPartsOf(t, ensureGeminiFunctionCallIDs(body))
+		require.Equal(t, "toolu_existing_1", idOf(parts[0][0], "functionCall"))
+		require.Equal(t, "toolu_existing_2", idOf(parts[0][1], "functionCall"))
+		require.Equal(t, "toolu_existing_1", idOf(parts[1][0], "functionResponse"))
+		require.Equal(t, "toolu_existing_2", idOf(parts[1][1], "functionResponse"))
+	})
+
+	t.Run("parallel same-name calls with one response having id and another missing id", func(t *testing.T) {
+		body := []byte(`{"contents":[
+			{"role":"model","parts":[
+				{"functionCall":{"id":"toolu_1","name":"run_command","args":{"cmd":"ls"}}},
+				{"functionCall":{"name":"run_command","args":{"cmd":"pwd"}}}
+			]},
+			{"role":"user","parts":[
+				{"functionResponse":{"id":"toolu_1","name":"run_command","response":{"out":"a"}}},
+				{"functionResponse":{"name":"run_command","response":{"out":"b"}}}
+			]}
+		]}`)
+
+		parts := geminiPartsOf(t, ensureGeminiFunctionCallIDs(body))
+		call2 := idOf(parts[0][1], "functionCall")
+		require.NotEmpty(t, call2)
+		require.NotEqual(t, "toolu_1", call2)
+		require.Equal(t, "toolu_1", idOf(parts[1][0], "functionResponse"))
+		require.Equal(t, call2, idOf(parts[1][1], "functionResponse"))
+	})
+
+	t.Run("functionCall misses id and functionResponse has id", func(t *testing.T) {
+		body := []byte(`{"contents":[
+			{"role":"model","parts":[
+				{"functionCall":{"name":"read_file","args":{"path":"a"}}}
+			]},
+			{"role":"user","parts":[
+				{"functionResponse":{"id":"toolu_resp_only","name":"read_file","response":{"ok":true}}}
+			]}
+		]}`)
+
+		parts := geminiPartsOf(t, ensureGeminiFunctionCallIDs(body))
+		require.Equal(t, "toolu_resp_only", idOf(parts[0][0], "functionCall"))
+		require.Equal(t, "toolu_resp_only", idOf(parts[1][0], "functionResponse"))
+	})
+}
+
 func TestAntigravityGatewayService_ForwardGemini_FillsMissingFunctionCallIDs(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	body := []byte(`{"contents":[
