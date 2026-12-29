@@ -325,6 +325,15 @@ func mapAntigravityModel(account *Account, requestedModel string) string {
 		return requestedModel
 	}
 
+	// 裸 Gemini 模型名（gemini-4-neon）本身不在映射表里、但映射表登记了它的档位变体
+	// （gemini-4-neon-high/-low/...）时，转发阶段 getMappedModelForThinkingLevel 会解析到变体。
+	// 调度、模型可用性诊断、渠道限制、模型级限流键都经由本函数判定，这里必须给出同样的结论，
+	// 否则调度阶段先把账号过滤掉，客户端拿到 404 "not supported by any configured account"，
+	// 而同一账号在后台测试里却能正常调用。档位按 high 兜底，与转发阶段的默认值一致。
+	if variant, ok := resolveGeminiThinkingVariantForLevel(account, requestedModel, ""); ok {
+		return variant
+	}
+
 	// 未在映射表中配置的模型，返回空字符串（不支持）
 	return ""
 }
