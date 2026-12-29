@@ -3480,6 +3480,10 @@ func (s *GeminiMessagesCompatService) handleGeminiUpstreamError(ctx context.Cont
 		s.handleGeminiThirdParty429(ctx, account, body)
 		return
 	}
+	if account.IsAntigravityAPIKeyRelay() {
+		s.handleAntigravityAPIKey429(ctx, account, body)
+		return
+	}
 
 	oauthType := account.GeminiOAuthType()
 	tierID := account.GeminiTierID()
