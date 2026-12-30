@@ -140,7 +140,7 @@
         </div>
 
         <!-- Reasoning Effort Filter (usage/ranking only) -->
-        <div v-if="mode !== 'errors'" class="w-full sm:w-auto sm:min-w-[180px]">
+        <div v-if="mode === 'usage' || mode === 'ranking'" class="w-full sm:w-auto sm:min-w-[180px]">
           <label class="input-label">{{ t('usage.reasoningEffort') }}</label>
           <Select v-model="filters.reasoning_effort" :options="reasoningEffortOptions" @change="emitChange" />
         </div>
