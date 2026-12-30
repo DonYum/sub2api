@@ -315,6 +315,10 @@ func normalizeClaudeCodeLongContextModel(model string) string {
 	return model
 }
 
+func NormalizeClaudeCodeLongContextModel(model string) string {
+	return normalizeClaudeCodeLongContextModel(model)
+}
+
 // parseGatewayRequestBody 只做标量和 raw range 轻量解析，不恢复 system/messages 对象图。
 // validate 为 false 时要求调用方已经确认 body 是合法 JSON（见 ParseGatewayRequestValidated）。
 func parseGatewayRequestBody(parsed *ParsedRequest, protocol string, validate bool) error {
@@ -699,7 +703,7 @@ func StripEmptyTextBlocks(body []byte) []byte {
 	}
 
 	var messages []any
-	if err := json.Unmarshal(sliceRawFromBody(body, msgsRes), &messages); err != nil {
+	if err := decodeOpenAIJSONUseNumber(sliceRawFromBody(body, msgsRes), &messages); err != nil {
 		return body
 	}
 
@@ -944,7 +948,7 @@ func FilterThinkingBlocksForRetry(body []byte, mappedModel string) []byte {
 	}
 
 	var messages []any
-	if err := json.Unmarshal(sliceRawFromBody(body, msgsRes), &messages); err != nil {
+	if err := decodeOpenAIJSONUseNumber(sliceRawFromBody(body, msgsRes), &messages); err != nil {
 		return body
 	}
 
@@ -1437,7 +1441,7 @@ func FilterSignatureSensitiveBlocksForRetry(body []byte, mappedModel string) []b
 	}
 
 	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := decodeOpenAIJSONUseNumber(body, &req); err != nil {
 		return body
 	}
 
@@ -1728,7 +1732,7 @@ func thinkingBlocksNeedFiltering(body []byte, alwaysThinking bool) (needs, decid
 
 func filterThinkingBlocksDecoded(body []byte, alwaysThinking bool) []byte {
 	var req map[string]any
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := decodeOpenAIJSONUseNumber(body, &req); err != nil {
 		return body
 	}
 
