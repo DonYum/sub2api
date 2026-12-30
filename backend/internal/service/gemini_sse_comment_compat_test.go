@@ -135,7 +135,7 @@ func runGeminiNativeStream(t *testing.T, headers map[string]string, rawBody stri
 		Header:     http.Header{"Content-Type": []string{"text/event-stream; charset=utf-8"}},
 		Body:       io.NopCloser(strings.NewReader(rawBody)),
 	}
-	res, err := svc.handleNativeStreamingResponse(c, resp, time.Now(), isOAuth, &Account{ID: 80, Platform: PlatformAntigravity, Type: AccountTypeAPIKey}, "req-native-sse")
+	res, err := svc.handleNativeStreamingResponse(c, resp, time.Now(), isOAuth, &Account{ID: 80, Platform: PlatformAntigravity, Type: AccountTypeAPIKey}, "req-native-sse", nil)
 	require.NoError(t, err)
 	return recorder.Body.String(), res
 }
