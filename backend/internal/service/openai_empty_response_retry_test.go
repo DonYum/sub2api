@@ -95,3 +95,23 @@ func TestOpenAIEmptyResponseSameAccount(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenAIEmptyResponseFilteredAlternateStopsAfterOneAttempt(t *testing.T) {
+	u := &openAIResetRetryUpstream{responses: []*http.Response{
+		openAIResetRetryStreamResponse("empty", io.NopCloser(strings.NewReader(emptyAstraFailure))),
+		openAIResetRetryStreamResponse("unexpected", io.NopCloser(strings.NewReader(openAIResetRetryCompletedStream))),
+	}}
+	probe := &emptyResponseProbe{openAIResetRetryUpstream: u}
+	c, rec, body, svc := newOpenAIResetRetryForward(t, probe, nil)
+	body = bytes.ReplaceAll(body, []byte("gpt-5.5"), []byte("gpt-6.3-astra"))
+	account := newOpenAIResetRetryAccount()
+	account.Type = AccountTypeAPIKey
+	account.Credentials = map[string]any{"api_key": "mock", "base_url": "https://alternate.example", "pool_mode": true}
+	svc.cfg.Gateway.OpenAIRequestFilteredHosts = []string{"alternate.example"}
+	ctx := WithOpenAIRequestFilteredFailover(c.Request.Context(), true)
+	_, err := svc.Forward(ctx, c, account, body)
+	require.Error(t, err)
+	require.Equal(t, []int64{account.ID}, probe.accounts)
+	require.Contains(t, rec.Body.String(), "Empty response received.")
+	require.NotContains(t, rec.Body.String(), "response.completed")
+}
